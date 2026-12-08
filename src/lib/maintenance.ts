@@ -6,8 +6,8 @@ import { getSettings } from './settings';
 import { stageAfterStep } from './stages';
 import type { AccountRow, ContactRow, MessageRow } from './types';
 
-const TERMINAL = ['respondio', 'calificado', 'cliente', 'perdido', 'descartado', 'opt_out'];
-export const OUTCOME_STAGES = ['respondio', 'calificado', 'cliente', 'perdido', 'descartado', 'opt_out'] as const;
+const TERMINAL = ['respondio', 'interesado', 'reunion', 'derivar', 'calificado', 'cliente', 'perdido', 'descartado', 'opt_out'];
+export const OUTCOME_STAGES = ['respondio', 'interesado', 'reunion', 'derivar', 'cliente', 'perdido', 'descartado', 'opt_out'] as const;
 
 /** Deja los contactos como estaban antes del modo prueba y borra los mensajes simulados. */
 export async function resetDryRun(): Promise<{ contacts: number; messages: number }> {
@@ -100,6 +100,29 @@ export async function setOutcome(contactId: number, stage: string, note?: string
     [contactId, stage, note ?? 'manual'],
   );
   await exec(`update messages set status = 'cancelled', updated_at = now() where contact_id = $1 and direction = 'out' and status in ('retry','queued')`, [contactId]);
+  return true;
+}
+
+/**
+ * Reactiva un contacto perdido/agotado/descartado: lo devuelve a "Por contactar" para un nuevo ciclo.
+ * Borra sus mensajes salientes previos (libera el índice de paso único) y limpia el estado de IA.
+ * No aplica a "Baja" (opt-out): esos pidieron no recibir más mensajes.
+ */
+export async function reactivateContact(contactId: number): Promise<boolean> {
+  const ct = await one<{ stage: string }>('select stage from contacts where id = $1', [contactId]);
+  if (!ct || !['perdido', 'agotado', 'descartado'].includes(ct.stage)) return false;
+  await tx(async (c) => {
+    await c.query(`delete from messages where contact_id = $1 and direction = 'out'`, [contactId]);
+    await c.query(
+      `update contacts set stage = 'valido', step = 0, next_action_at = null, account_id = null,
+         failover_pending = false, last_outbound_at = null, first_sent_at = null, last_inbound_at = null,
+         ai_enabled = true, ai_handoff_at = null, ai_last_action = null, auto_template_count = 0, last_template_at = null,
+         stage_reason = 'reactivado', updated_at = now()
+       where id = $1`,
+      [contactId],
+    );
+  });
+  await logEvent('info', 'contacto_reactivado', {}, { contactId });
   return true;
 }
 

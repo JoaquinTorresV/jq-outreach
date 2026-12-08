@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { accountCommand, toggleSwitch } from '@/app/actions';
+import { accountCommand } from '@/app/actions';
 import AutoRefresh from '@/components/AutoRefresh';
 import CopyButton from '@/components/CopyButton';
 import Flash from '@/components/Flash';
@@ -7,7 +7,12 @@ import { AccountBadge, Badge, Card, Meter, PageHeader, Stat } from '@/components
 import { ago, contactLabel, fmtDateTime, pct } from '@/lib/format';
 import { ensureManualDrafts } from '@/lib/maintenance';
 import { getManualQueue, getOverview } from '@/lib/queries';
-import { PIPELINE, CLOSED, STAGE_LABEL } from '@/lib/stages';
+import { PIPELINE, CLOSED, STAGE_LABEL, HOT } from '@/lib/stages';
+
+function Sec({ title, tag }: { title: string; tag?: string }) {
+  return <div className="sec"><h2>{title}</h2>{tag ? <span className="tag">{tag}</span> : null}<span className="line" /></div>;
+}
+const arrow = <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M9 6l6 6-6 6" /></svg>;
 
 export default async function Overview({ searchParams }: { searchParams: Promise<{ msg?: string }> }) {
   const { msg } = await searchParams;
@@ -22,50 +27,80 @@ export default async function Overview({ searchParams }: { searchParams: Promise
   const maxBar = Math.max(1, ...o.funnel.map((f) => f.n));
   const contacted = o.rate?.sent ?? 0;
 
+  const hotCount = HOT.reduce((a, st) => a + (funnel[st] ?? 0), 0);
+  const manualPending = manualQueues.reduce((a, { drafts }) => a + drafts.length, 0);
+  const errorsCount = (o.day?.needs_action ?? 0) + (o.day?.in_review ?? 0);
+
   return (
     <>
       <AutoRefresh seconds={15} />
-      <PageHeader title="Resumen" sub={`${total.toLocaleString('es-CL')} contactos · actualizado automáticamente`}>
-        <form action={toggleSwitch}>
-          <input type="hidden" name="key" value="dry_run" />
-          <button className="btn small">{o.settings.dry_run ? 'Salir del modo prueba' : 'Activar modo prueba'}</button>
-        </form>
-      </PageHeader>
+      <PageHeader title="Resumen" sub={`${total.toLocaleString('es-CL')} contactos · se actualiza solo`} />
       <Flash msg={msg} />
 
-      <div className="grid cols-4" style={{ marginBottom: 16 }}>
+      {/* ───── Para hacer ahora ───── */}
+      <Sec title="Para hacer ahora" tag="lo que requiere tu acción" />
+      <div className="todo">
+        <Link className="act hot" href="/pipeline">
+          <span className="go">{arrow}</span>
+          <span className="ico"><svg fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M12 3s5 3.5 5 8a5 5 0 01-10 0c0-1.5.7-2.8.7-2.8S8 11 9 11c0-3 3-8 3-8z" /></svg></span>
+          <span className="big">{hotCount}</span>
+          <span className="lbl">Leads calientes</span>
+          <span className="as">interesados, con reunión o por derivar</span>
+        </Link>
+        <Link className="act manual" href="/manual">
+          <span className="go">{arrow}</span>
+          <span className="ico"><svg fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M4 4l16 8-16 8 3-8-3-8z" /></svg></span>
+          <span className="big">{manualPending}</span>
+          <span className="lbl">Primeros mensajes</span>
+          <span className="as">cola manual lista para enviar</span>
+        </Link>
+        <Link className="act err" href="/errors">
+          <span className="go">{arrow}</span>
+          <span className="ico"><svg fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.3 3.9L2 18a2 2 0 001.7 3h16.6A2 2 0 0022 18L13.7 3.9a2 2 0 00-3.4 0z" /></svg></span>
+          <span className="big">{errorsCount}</span>
+          <span className="lbl">Errores y revisión</span>
+          <span className="as">no salieron o requieren decisión</span>
+        </Link>
+      </div>
+
+      {/* ───── Métricas ───── */}
+      <Sec title="Hoy" tag="últimas 24 horas" />
+      <div className="grid cols-4">
         <Stat label="Enviados (24 h)" value={o.day?.sent_24h ?? 0} sub={`${pct(o.day?.delivered_24h ?? 0, o.day?.sent_24h ?? 0)} entregados`} />
         <Stat label="Respuestas (24 h)" value={o.day?.replies_24h ?? 0} tone="ok" />
         <Stat label="Tasa de respuesta (1er mensaje)" value={pct(o.rate?.replied ?? 0, contacted)} sub={`${o.rate?.replied ?? 0} de ${contacted} · ${o.rate?.qualified ?? 0} calificados/clientes`} />
-        <Stat label="Requieren tu atención" value={(o.day?.needs_action ?? 0) + (o.day?.in_review ?? 0)} tone={(o.day?.needs_action ?? 0) + (o.day?.in_review ?? 0) ? 'bad' : undefined}
-          sub={<Link href="/errors">ver errores</Link>} />
+        <Stat label="Requieren tu atención" value={errorsCount} tone={errorsCount ? 'bad' : undefined} sub={<Link href="/errors">ver errores</Link>} />
       </div>
 
       {manualAccounts.length > 0 ? (
-        <Card title="Primeros mensajes pendientes">
-          <p className="muted small">Copia el texto y envíalo desde el WhatsApp del número indicado. Al detectar el envío, los seguimientos continúan automáticamente. Para cambiar el texto, saltar un contacto o marcarlo como enviado, abre la cola manual.</p>
-          {manualQueues.every(({ drafts }) => drafts.length === 0) ? (
-            <p className="empty">No hay mensajes listos ahora. <Link href="/manual">Ver cola manual</Link>.</p>
-          ) : (
-            <div className="grid cols-2">
-              {manualQueues.flatMap(({ account, drafts }) => drafts.map((draft: any) => (
-                <Card key={draft.message_id} title={contactLabel(draft)}>
-                  <div className="muted small">{account.label} · {account.phone ?? 'sin número vinculado'} · {draft.phone}</div>
-                  {draft.address || draft.instagram || draft.website ? <div className="muted small">{[draft.address, draft.instagram, draft.website].filter(Boolean).join(' · ')}</div> : null}
-                  <div className="draft">{draft.body}</div>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    <a className="btn small primary" target="_blank" rel="noreferrer" href={`https://wa.me/${draft.phone.replace('+', '')}?text=${encodeURIComponent(draft.body)}`}>Abrir WhatsApp</a>
-                    <CopyButton text={draft.body} />
-                    <Link className="btn small" href={`/manual?account=${account.id}`}>Gestionar cola</Link>
-                  </div>
-                </Card>
-              )))}
-            </div>
-          )}
-        </Card>
+        <>
+          <Sec title="Primeros mensajes pendientes" tag="los envías tú" />
+          <Card>
+            <p className="muted small">Copia el texto y envíalo desde el WhatsApp del número indicado. Al detectar el envío, los seguimientos continúan automáticamente. Para cambiar el texto, saltar un contacto o marcarlo como enviado, abre la cola manual.</p>
+            {manualQueues.every(({ drafts }) => drafts.length === 0) ? (
+              <p className="empty">No hay mensajes listos ahora. <Link href="/manual">Ver cola manual</Link>.</p>
+            ) : (
+              <div className="grid cols-2">
+                {manualQueues.flatMap(({ account, drafts }) => drafts.map((draft: any) => (
+                  <Card key={draft.message_id} title={contactLabel(draft)}>
+                    <div className="muted small">{account.label} · {account.phone ?? 'sin número vinculado'} · {draft.phone}</div>
+                    {draft.address || draft.instagram || draft.website ? <div className="muted small">{[draft.address, draft.instagram, draft.website].filter(Boolean).join(' · ')}</div> : null}
+                    <div className="draft">{draft.body}</div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <a className="btn small primary" target="_blank" rel="noreferrer" href={`https://wa.me/${draft.phone.replace('+', '')}?text=${encodeURIComponent(draft.body)}`}>Abrir WhatsApp</a>
+                      <CopyButton text={draft.body} />
+                      <Link className="btn small" href={`/manual?account=${account.id}`}>Gestionar cola</Link>
+                    </div>
+                  </Card>
+                )))}
+              </div>
+            )}
+          </Card>
+        </>
       ) : null}
 
-      <h2 style={{ margin: '0 0 10px' }}>Números de WhatsApp</h2>
+      {/* ───── Números ───── */}
+      <Sec title="Números de WhatsApp" tag={o.accounts.length > 1 ? 'reparto de contactos nuevos' : undefined} />
       {o.accounts.length === 0 ? (
         <Card><p className="empty">Aún no hay números. <Link href="/accounts">Agrega el primero</Link> y vincúlalo con el QR.</p></Card>
       ) : (
@@ -107,13 +142,15 @@ export default async function Overview({ searchParams }: { searchParams: Promise
         </div>
       )}
 
+      {/* ───── Embudo / cola / worker ───── */}
+      <Sec title="Embudo y cola" />
       <div className="grid cols-2">
         <Card title="Embudo">
           <div className="bars">
             {[...PIPELINE, ...CLOSED].map((st) => (
               <div className="row" key={st}>
                 <Link href={`/contacts?stage=${st}`} className="small">{STAGE_LABEL[st]}</Link>
-                <Meter value={funnel[st] ?? 0} max={maxBar} tone={st === 'respondio' || st === 'cliente' || st === 'calificado' ? 'ok' : st === 'opt_out' ? 'bad' : undefined} />
+                <Meter value={funnel[st] ?? 0} max={maxBar} tone={st === 'cliente' || st === 'reunion' ? 'ok' : st === 'opt_out' || st === 'perdido' ? 'bad' : undefined} />
                 <span className="small" style={{ textAlign: 'right' }}>{funnel[st] ?? 0}</span>
               </div>
             ))}
@@ -140,7 +177,9 @@ export default async function Overview({ searchParams }: { searchParams: Promise
         </div>
       </div>
 
-      <Card title="Alertas recientes">
+      {/* ───── Alertas ───── */}
+      <Sec title="Alertas recientes" />
+      <Card>
         {o.events.length === 0 ? <p className="empty">Sin alertas. Todo tranquilo.</p> : (
           <div className="table-wrap"><table>
             <thead><tr><th>Cuándo</th><th>Nivel</th><th>Evento</th><th>Detalle</th></tr></thead>

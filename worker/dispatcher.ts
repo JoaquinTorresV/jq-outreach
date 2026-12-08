@@ -18,7 +18,7 @@ export interface SessionControl {
 
 export type Job = { contact: ContactRow; step: number; msgId: number; attempts: number; waMessageId: string };
 
-const TERMINAL = ['respondio', 'calificado', 'cliente', 'perdido', 'descartado', 'opt_out'];
+const TERMINAL = ['respondio', 'interesado', 'reunion', 'derivar', 'calificado', 'cliente', 'perdido', 'descartado', 'opt_out'];
 
 const NO_PENDING_OUT = `
   not exists (

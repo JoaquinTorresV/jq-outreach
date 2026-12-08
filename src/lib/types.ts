@@ -22,6 +22,8 @@ export type ContactRow = {
   ai_enabled: boolean;
   ai_handoff_at: string | null;
   ai_last_action: string | null;
+  auto_template_count: number;
+  last_template_at: string | null;
 };
 
 export type MessageRow = {

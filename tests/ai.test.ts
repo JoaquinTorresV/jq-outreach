@@ -12,6 +12,7 @@ const contact: ContactRow = {
   first_sent_at: null, last_outbound_at: null, last_inbound_at: null, notes: null,
   created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z',
   ai_enabled: true, ai_handoff_at: null, ai_last_action: null,
+  auto_template_count: 0, last_template_at: null,
 };
 
 test('detecta mensajes automáticos habituales de WhatsApp Business', () => {

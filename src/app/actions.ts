@@ -5,7 +5,7 @@ import { destroySession, requireAuth } from '@/lib/auth';
 import { exec, one } from '@/lib/db';
 import { notify } from '@/lib/events';
 import {
-  claimManualDrafts, discardMessage, markManualSent, markMessageSent, rerollDraft, resetDryRun,
+  claimManualDrafts, discardMessage, markManualSent, markMessageSent, reactivateContact, rerollDraft, resetDryRun,
   retryAllByCode, retryMessage, setOutcome, skipDraft,
 } from '@/lib/maintenance';
 import { invalidateVariants } from '@/lib/render';
@@ -174,6 +174,16 @@ export async function contactOutcome(fd: FormData) {
   await setOutcome(id, str(fd, 'stage'));
   revalidatePath(`/contacts/${id}`);
   back(`/contacts/${id}`, 'Etapa actualizada');
+}
+
+export async function pipelineMove(fd: FormData) {
+  await requireAuth();
+  const id = int(fd, 'contact_id', 0, 1e12, 0);
+  const op = str(fd, 'op');
+  if (op === 'reactivate') await reactivateContact(id);
+  else await setOutcome(id, op, 'movido_desde_pipeline');
+  revalidatePath('/pipeline');
+  back('/pipeline');
 }
 
 export async function saveNotes(fd: FormData) {

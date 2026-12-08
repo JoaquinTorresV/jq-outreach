@@ -1,7 +1,15 @@
 import { logger } from '../src/lib/logger';
 import type { ContactRow } from '../src/lib/types';
 
-export type AiChatAction = 'reply' | 'handoff' | 'meeting_confirmed' | 'payment_requested' | 'opt_out';
+export type AiChatAction =
+  | 'reply'
+  | 'interested'
+  | 'not_interested'
+  | 'other_channel'
+  | 'meeting_confirmed'
+  | 'payment_requested'
+  | 'handoff'
+  | 'opt_out';
 
 export type AiChatInput = {
   contact: ContactRow;
@@ -27,12 +35,10 @@ Actua como un setter consultivo: conversa con calidez y naturalidad, entiende el
 Si dicen que pasaran la informacion a administracion y que contactaran si hay interes, agradece y di que quedas atento; no insistas ni asumas que ya aceptaron.
 Si alguien confirma una reunion o quiere pagar/contratar, deriva a Joaquin. Si pide no recibir mensajes, despide una sola vez y no vuelvas a escribir.
 
-Devuelve el texto de WhatsApp junto con una accion valida: reply, handoff, meeting_confirmed, payment_requested u opt_out.
-Si pregunta por el precio de una solucion personalizada, explica que depende del alcance y ofrece conversarlo en una reunion; no uses handoff solo por preguntar precio. Usa handoff si quiere hablar con una persona, necesita contrato o factura, reclama o hace una pregunta que no puedes responder.
-Usa meeting_confirmed solo cuando confirme explicitamente una reunion o un horario. Usa payment_requested si quiere pagar o contratar. Usa opt_out si pide expresamente no recibir mensajes.
+Devuelve el texto de WhatsApp junto con la accion que mejor describe el estado de la conversacion (ver la lista de acciones mas abajo). Preguntar el precio por si solo no es handoff ni reunion.
 Mensajes de 1-3 frases cortas, espanol de Chile, sin listas ni formato, con maximo una pregunta relevante.`;
 
-const CHAT_ACTIONS: AiChatAction[] = ['reply', 'handoff', 'meeting_confirmed', 'payment_requested', 'opt_out'];
+const CHAT_ACTIONS: AiChatAction[] = ['reply', 'interested', 'not_interested', 'other_channel', 'meeting_confirmed', 'payment_requested', 'handoff', 'opt_out'];
 const ANTHROPIC_CHAT_TOOL = {
   name: 'respond_to_contact',
   description: 'Devuelve el mensaje breve para WhatsApp y la accion de conversacion correspondiente.',
@@ -157,7 +163,19 @@ export async function aiChatReply(input: AiChatInput): Promise<AiChatResult | nu
     input.stripePaymentLink ? `Link de pago Stripe: ${input.stripePaymentLink}` : '',
   ].filter(Boolean).join('\n');
   const system = `${input.systemPrompt || DEFAULT_SYSTEM_PROMPT}\n\nDatos disponibles:\n${contactContext}\n${paymentContext ? `\nPagos:\n${paymentContext}` : ''}\n\nHistorial:\n${history || 'Sin historial previo'}`;
-  const prompt = `${system}\n\nGuia de conversacion: responde primero la pregunta concreta y adapta la respuesta al negocio, a la campana de origen y al historial, sin repetir informacion ya dada. Mantente calido, claro y natural; evita frases genericas, insistencia y mensajes largos. Como setter consultivo, busca entender una necesidad real con una pregunta breve y ofrece una reunion de 15 minutos solo si ayuda a avanzar. Para preguntas de precio, responde en un maximo de dos frases, sin ejemplos de funciones ni detalles adicionales: para paginas web, menciona unicamente que parten desde US$250 y que el valor final depende del proyecto; para chatbots o automatizaciones, di que el precio depende completamente del alcance, sin dar un monto. En ambos casos invita directamente a conversarlo en una reunion breve con Joaquin y no agregues otra pregunta de calificacion. No enumeres precios de agenda o tienda ni porcentajes de pago. Una consulta de precio por si sola no es handoff: responde con action "reply" y ofrece la reunion. Si la persona dice que pasara la informacion a administracion o a otra persona encargada y que te contactaran si hay interes, agradece cordialmente y di que quedas atento, sin presionar ni afirmar que ya aceptaron; responde con action "reply". Usa la salida estructurada solicitada para devolver reply y action.`;
+  const prompt = `${system}\n\nGuia de conversacion: responde primero la pregunta concreta y adapta la respuesta al negocio, a la campana de origen y al historial, sin repetir informacion ya dada. Mantente calido, claro y natural; evita frases genericas, insistencia y mensajes largos. Como setter consultivo, busca entender una necesidad real con una pregunta breve y ofrece una reunion de 15 minutos solo si ayuda a avanzar. Para preguntas de precio, responde en un maximo de dos frases, sin ejemplos de funciones ni detalles adicionales: para paginas web, menciona unicamente que parten desde US$250 y que el valor final depende del proyecto; para chatbots o automatizaciones, di que el precio depende completamente del alcance, sin dar un monto. En ambos casos invita directamente a conversarlo en una reunion breve con Joaquin y no agregues otra pregunta de calificacion. No enumeres precios de agenda o tienda ni porcentajes de pago. Una consulta de precio por si sola no es handoff: responde con action "reply" y ofrece la reunion. Si la persona dice que pasara la informacion a administracion o a otra persona encargada y que te contactaran si hay interes, agradece cordialmente y di que quedas atento, sin presionar ni afirmar que ya aceptaron; responde con action "reply".
+
+Elige exactamente una accion segun el estado real de la conversacion:
+- reply: la conversacion sigue y no encaja en ninguna de las de abajo (incluye preguntas de precio).
+- interested: muestra interes claro en avanzar (dice que le sirve, pide mas informacion, pregunta como seguir) pero aun no confirma reunion ni pago.
+- not_interested: dice que no le interesa, que no ahora o que no por el momento, sin pedir expresamente que no le escriban mas.
+- other_channel: pide que lo contacten por otro medio (correo, llamada telefonica) o que escriban a otra persona o area.
+- meeting_confirmed: confirma explicitamente una reunion o acepta un horario concreto.
+- payment_requested: quiere pagar o contratar ahora.
+- handoff: quiere hablar con una persona, pide contrato o factura, reclama, o hace una pregunta que no puedes responder.
+- opt_out: pide expresamente no recibir mas mensajes (baja).
+
+Usa la salida estructurada solicitada para devolver reply y action.`;
 
   try {
     if (input.provider === 'openai') {

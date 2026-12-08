@@ -2,7 +2,7 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { closePool, contact, exec, mkAccount, mkContact, mkDispatcher, msgs, one, q, resetDb } from './helpers';
 import { setSetting } from '../src/lib/settings';
-import { handleMessage, isOptOut } from '../worker/inbound';
+import { handleMessage, isOptOut, isSoftNegative } from '../worker/inbound';
 import { isWhatsAppTemplateReply } from '../worker/ai';
 import { applyFailover, supervise } from '../worker/index';
 import { Verifier } from '../worker/verifier';
@@ -92,10 +92,15 @@ describe('flujo completo', () => {
     assert.equal(fake.sent.length, 2);
 
     assert.equal(await handleMessage(inbound(acct, '+56981000001', 'Hola! Sí, me interesa')), 'reply');
-    assert.equal(await handleMessage(inbound(acct, '+56981000002', 'No me interesa, gracias')), 'optout');
+    assert.equal(await handleMessage(inbound(acct, '+56981000002', 'No me escriban más, por favor')), 'optout');
     assert.equal((await contact(a)).stage, 'respondio');
     assert.equal((await contact(a)).next_action_at, null);
     assert.equal((await contact(b)).stage, 'opt_out');
+
+    // "No me interesa" (sin pedir la baja) ya no es opt-out: con la IA apagada va a 'perdido', no a 'opt_out'
+    const soft = await mkContact({ phone: '+56981000009', stage: 'contactado', step: 1, account_id: acct });
+    assert.equal(await handleMessage(inbound(acct, '+56981000009', 'No me interesa, gracias')), 'reply');
+    assert.equal((await contact(soft)).stage, 'perdido');
 
     await exec('update contacts set next_action_at = $1', [past()]);
     await run(3);
@@ -108,12 +113,22 @@ describe('flujo completo', () => {
     assert.equal(await handleMessage(inbound(acct, '+56971234567', 'hola, soy tu primo')), 'ignored');
   });
 
-  test('detector de opt-out: casos positivos y negativos', () => {
-    for (const t of ['No me interesa', 'no gracias', 'por favor dejen de escribirme', 'STOP', 'número equivocado', 'Elimina mi número', 'me dan de baja']) {
+  test('detector de opt-out (baja): casos positivos y negativos', () => {
+    for (const t of ['por favor dejen de escribirme', 'STOP', 'número equivocado', 'Elimina mi número', 'me dan de baja']) {
       assert.equal(isOptOut(t), true, t);
     }
-    for (const t of ['Hola, sí me interesa', 'cuánto cuesta?', 'Gracias, lo reviso', 'puedes llamarme mañana?', 'no sé todavía, cuéntame más']) {
+    // "No me interesa" y "no gracias" ya NO son baja dura (son "no suave")
+    for (const t of ['Hola, sí me interesa', 'cuánto cuesta?', 'Gracias, lo reviso', 'puedes llamarme mañana?', 'no sé todavía, cuéntame más', 'No me interesa', 'no gracias']) {
       assert.equal(isOptOut(t), false, t);
+    }
+  });
+
+  test('detector de "no suave": desinterés, no baja', () => {
+    for (const t of ['No me interesa', 'no gracias', 'ahora no', 'quizás más adelante', 'no por el momento']) {
+      assert.equal(isSoftNegative(t), true, t);
+    }
+    for (const t of ['Sí me interesa', 'cuánto cuesta?', 'no me escriban más', 'dale, cuéntame']) {
+      assert.equal(isSoftNegative(t), false, t);
     }
   });
 

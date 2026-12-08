@@ -6,11 +6,11 @@ import { logger } from '../src/lib/logger';
 import type { ContactRow } from '../src/lib/types';
 import type { InboundEvent } from './client';
 import type { WaClient } from './client';
-import { aiChatReply, isWhatsAppTemplateReply } from './ai';
+import { aiChatReply, isWhatsAppTemplateReply, type AiChatAction } from './ai';
 
 const OPT_OUT_RE = new RegExp(
   [
-    'no\\s+me\\s+interesa', 'no\\s+nos\\s+interesa', 'no\\s+gracias', 'no\\s+quiero', 'no\\s+molest\\w*',
+    'no\\s+molest\\w*',
     'no\\s+(?:me\\s+)?escrib\\w*', 'dej\\w*\\s+de\\s+(?:escribir|molestar|enviar|contactar|mandar)\\w*',
     '(?:elimin|borr|saqu)\\w*\\s+(?:mi|este)\\s+(?:numero|contacto)', 'stop', 'desuscrib\\w*',
     '(?:dar|dan|den|dame|denme|darme|darnos|dennos)\\s+(?:me\\s+|nos\\s+)?de\\s+baja',
@@ -24,7 +24,35 @@ export function isOptOut(text: string): boolean {
   return OPT_OUT_RE.test(t);
 }
 
-const REPLIED_OR_CLOSED = ['respondio', 'calificado', 'cliente', 'perdido', 'descartado', 'opt_out'];
+// "No suave": no le interesa / ahora no / más adelante. Es un "no" de desinterés, NO una baja ("no me escribas").
+// Va a la etapa "perdido" (no a opt_out). Si la IA está activa, la deja para que la IA la clasifique y responda.
+const SOFT_NEGATIVE_RE = new RegExp(
+  [
+    'no\\s+me\\s+interesa', 'no\\s+nos\\s+interesa', 'no\\s+(?:me\\s+)?interesa', 'no\\s+gracias', 'no\\s+quiero',
+    '(?:por\\s+)?ahora\\s+no', 'no\\s+por\\s+(?:ahora|el\\s+momento)', 'por\\s+el\\s+momento\\s+no',
+    'quiza?s?\\s+(?:mas\\s+)?adelante', 'mas\\s+adelante', 'en\\s+otro\\s+momento',
+  ].map((p) => `\\b${p}\\b`).join('|'),
+  'i',
+);
+export function isSoftNegative(text: string): boolean {
+  const t = text.normalize('NFD').replace(/[̀-ͯ]/g, '');
+  return SOFT_NEGATIVE_RE.test(t);
+}
+
+// Qué hacer con el contacto según la acción que devuelve la IA.
+// stage ausente = no cambia de etapa. aiOff = apaga el chatbot y marca derivación a Joaquín.
+const AI_ACTION_PLAN: Record<AiChatAction, { stage?: string; aiOff: boolean; reason: string | null; notify?: string }> = {
+  reply: { aiOff: false, reason: null },
+  interested: { stage: 'interesado', aiOff: false, reason: 'interesado_ia', notify: '🔥 Interesado' },
+  not_interested: { stage: 'perdido', aiOff: true, reason: 'no_interesado_ia' },
+  other_channel: { stage: 'derivar', aiOff: true, reason: 'otro_canal_ia', notify: '📧 Pide contacto por otro canal' },
+  meeting_confirmed: { stage: 'reunion', aiOff: true, reason: 'reunion_ia', notify: '📅 Confirmó reunión' },
+  payment_requested: { stage: 'derivar', aiOff: true, reason: 'pago_ia', notify: '💳 Quiere pagar/contratar' },
+  handoff: { stage: 'derivar', aiOff: true, reason: 'derivacion_ia', notify: '🙋 Necesita atención humana' },
+  opt_out: { stage: 'opt_out', aiOff: true, reason: 'opt_out_ia' },
+};
+
+const REPLIED_OR_CLOSED = ['respondio', 'interesado', 'reunion', 'derivar', 'calificado', 'cliente', 'perdido', 'descartado', 'opt_out'];
 const MANUAL_OK_STAGES = ['nuevo', 'valido', 'revision', 'sin_whatsapp'];
 
 async function findContact(ev: InboundEvent): Promise<ContactRow | null> {
@@ -48,48 +76,59 @@ export async function handleMessage(ev: InboundEvent, client?: WaClient): Promis
   if (ev.fromMe) return handleOutgoing(ev, contact);
 
   const s = await getSettings();
-  const optOut = isOptOut(ev.text);
-  const templateReply = isWhatsAppTemplateReply(ev.text);
+  const hardOptOut = isOptOut(ev.text);
+  const softNo = isSoftNegative(ev.text);
+  const looksTemplate = isWhatsAppTemplateReply(ev.text);
+  // Ráfaga automática de WhatsApp Business: suele venir en 1-3 mensajes seguidos tras nuestro envío.
+  // Si ya vimos una plantilla hace poco, los siguientes (hasta 3) se tratan igual aunque no calcen con las frases.
+  const burstActive = contact.auto_template_count >= 1 && contact.auto_template_count < 3
+    && contact.last_template_at != null
+    && ev.timestamp - new Date(contact.last_template_at).getTime() < 120_000;
+  const templateReply = looksTemplate || burstActive;
+
   const incomingDigits = ev.phone ?? contact.phone.replace(/\D/g, '');
   const globallyBlocked = s.ai_blocked_numbers.some((number) => incomingDigits === number || incomingDigits.endsWith(number));
+  const aiWillHandle = !templateReply && s.ai_chat_enabled && !globallyBlocked && contact.ai_enabled !== false && (client?.isOpen() ?? false);
 
   const result = await tx(async (c) => {
     const ins = await c.query(
       `insert into messages (contact_id, account_id, direction, source, body, status, wa_message_id, sent_at)
-       values ($1,$2,'in','inbound',$3,'received',$4, to_timestamp($5::double precision / 1000.0))
+       values ($1,$2,'in',$6,$3,'received',$4, to_timestamp($5::double precision / 1000.0))
        on conflict (account_id, wa_message_id) where wa_message_id is not null do nothing
        returning id`,
-      [contact.id, ev.accountId, ev.text.slice(0, 4000), ev.waMessageId, ev.timestamp],
+      [contact.id, ev.accountId, ev.text.slice(0, 4000), ev.waMessageId, ev.timestamp, templateReply ? 'template' : 'inbound'],
     );
     if (!ins.rowCount) return null; // duplicado
     const stage = contact.stage;
     let newStage = stage;
     let reason: string | null = null;
     if (templateReply) {
-      // Las respuestas genéricas de WhatsApp Business no cuentan como interés real:
-      // conservan el contacto en seguimiento y no son atendidas por IA.
+      // Respuesta automática de WhatsApp Business: no cuenta como interés real ni la atiende la IA.
       reason = 'respuesta_plantilla_whatsapp';
-    } else if (optOut && !['cliente', 'calificado'].includes(stage)) {
+    } else if (hardOptOut && !['cliente', 'reunion', 'derivar'].includes(stage)) {
       newStage = 'opt_out';
       reason = 'opt_out_detectado';
+    } else if (softNo && !aiWillHandle && !['cliente', 'reunion', 'derivar'].includes(stage)) {
+      // "No me interesa / ahora no" sin pedir la baja. Solo lo cerramos acá cuando la IA no lo va a atender;
+      // si la IA está activa, lo deja en 'respondio' y la IA lo clasifica (not_interested → perdido).
+      newStage = 'perdido';
+      reason = 'no_interesado';
     } else if (!REPLIED_OR_CLOSED.includes(stage)) {
       newStage = 'respondio';
     }
     if (templateReply) {
       await c.query(
-        `update contacts set last_inbound_at = null, stage_reason = coalesce($2, stage_reason),
-           account_id = coalesce(account_id, $3), updated_at = now() where id = $1`,
+        `update contacts set last_inbound_at = null, auto_template_count = auto_template_count + 1, last_template_at = now(),
+           stage_reason = coalesce($2, stage_reason), account_id = coalesce(account_id, $3), updated_at = now() where id = $1`,
         [contact.id, reason, ev.accountId],
       );
     } else {
       await c.query(
-        `update contacts set last_inbound_at = now(), stage = $2, stage_reason = coalesce($3, stage_reason),
+        `update contacts set last_inbound_at = now(), auto_template_count = 0, stage = $2, stage_reason = coalesce($3, stage_reason),
            next_action_at = null, account_id = coalesce(account_id, $4), updated_at = now() where id = $1`,
         [contact.id, newStage, reason, ev.accountId],
       );
-    }
-    // Respuesta recibida: se cancela cualquier seguimiento pendiente
-    if (!templateReply) {
+      // Respuesta real recibida: se cancela cualquier seguimiento pendiente
       await c.query(
         `update messages set status = 'cancelled', updated_at = now()
          where contact_id = $1 and direction = 'out' and status in ('retry','queued')`,
@@ -106,9 +145,13 @@ export async function handleMessage(ev: InboundEvent, client?: WaClient): Promis
     if (client?.isOpen()) await sendFixedReply(ev, contact, client, 'Sin problema, gracias por avisarme. Te deseo mucho éxito con el negocio.');
     return 'optout';
   }
+  if (templateReply) {
+    // Plantilla automática: no es una respuesta real. No disparamos IA ni aviso, y no sale del embudo.
+    return 'reply';
+  }
   await logEvent('info', 'respuesta_recibida', { texto: ev.text.slice(0, 200) }, { accountId: ev.accountId, contactId: contact.id, messageId: result.messageId });
-  if (!templateReply && s.ai_chat_enabled && !globallyBlocked && contact.ai_enabled !== false && client?.isOpen()) {
-    await generateAndSendAiReply(ev, contact, client);
+  if (aiWillHandle) {
+    await generateAndSendAiReply(ev, contact, client!);
   }
   if (s.notify_replies && !REPLIED_OR_CLOSED.includes(contact.stage)) {
     await notify(`💬 ${who} respondió (cuenta #${ev.accountId}):\n"${ev.text.slice(0, 300)}"\n${contact.phone}`);
@@ -183,7 +226,7 @@ async function generateAndSendAiReply(ev: InboundEvent, contact: ContactRow, cli
   const history = await q<{ direction: 'in' | 'out'; body: string | null }>(
     `select direction, body from messages
      where contact_id = $1 and direction in ('in','out') and body is not null
-       and status in ('received','sent','delivered','read')
+       and status in ('received','sent','delivered','read') and source <> 'template'
      order by coalesce(sent_at, created_at) desc, id desc limit 21`,
     [contact.id],
   );
@@ -208,33 +251,30 @@ async function generateAndSendAiReply(ev: InboundEvent, contact: ContactRow, cli
     return;
   }
 
+  const plan = AI_ACTION_PLAN[ai.action] ?? AI_ACTION_PLAN.reply;
+  // No degradamos a un cliente ya ganado.
+  const newStage = contact.stage !== 'cliente' && plan.stage ? plan.stage : null;
   await tx(async (c) => {
     await c.query(
       `insert into messages (contact_id, account_id, direction, source, body, status, wa_message_id, sent_at)
        values ($1,$2,'out','ai',$3,'sent',$4,now())`,
       [contact.id, ev.accountId, ai.reply, waMessageId],
     );
-    const handoff = ai.action !== 'reply';
     await c.query(
       `update contacts set ai_enabled = $2, ai_handoff_at = $3, ai_last_action = $4,
-         stage = case when $5 then 'opt_out' when $6 then 'calificado' else stage end,
-         stage_reason = coalesce($7, stage_reason), next_action_at = null, updated_at = now()
+         stage = coalesce($5, stage), stage_reason = coalesce($6, stage_reason), next_action_at = null, updated_at = now()
        where id = $1`,
-      [
-        contact.id,
-        !handoff,
-        handoff ? new Date() : null,
-        ai.action,
-        ai.action === 'opt_out',
-        ai.action === 'meeting_confirmed',
-        ai.action === 'opt_out' ? 'opt_out_ia' : ai.action === 'handoff' || ai.action === 'payment_requested' ? 'derivacion_ia' : null,
-      ],
+      [contact.id, !plan.aiOff, plan.aiOff ? new Date() : null, ai.action, newStage, plan.reason],
     );
   });
-  await logEvent('info', 'respuesta_ia_enviada', { accion: ai.action, texto: ai.reply.slice(0, 300) }, {
+  await logEvent('info', 'respuesta_ia_enviada', { accion: ai.action, etapa: newStage ?? contact.stage, texto: ai.reply.slice(0, 300) }, {
     accountId: ev.accountId,
     contactId: contact.id,
   });
+  if (plan.notify) {
+    const who = contact.first_name || contact.business_name || contact.name || contact.phone;
+    await notify(`${plan.notify} — ${who} (cuenta #${ev.accountId})\n"${ev.text.slice(0, 200)}"\n${contact.phone}`);
+  }
 }
 
 /** Actualiza estado de entrega (entregado/leído) de mensajes enviados por el sistema. */

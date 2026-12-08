@@ -36,7 +36,7 @@ export async function getOverview() {
   );
   const rate = await one<any>(
     `select count(*)::int as sent, (count(*) filter (where c.last_inbound_at is not null))::int as replied,
-            (count(*) filter (where c.stage in ('calificado','cliente')))::int as qualified
+            (count(*) filter (where c.stage in ('reunion','derivar','calificado','cliente')))::int as qualified
      from messages m join contacts c on c.id = m.contact_id
      where m.direction = 'out' and m.step = 1 and not m.dry_run and m.status in ('sent','delivered','read','unconfirmed')`,
   );

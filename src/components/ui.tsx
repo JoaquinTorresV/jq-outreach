@@ -9,7 +9,8 @@ export function Badge({ tone = 'mute', children, title }: { tone?: Tone; childre
 
 const STAGE_TONE: Record<string, Tone> = {
   nuevo: 'mute', valido: 'info', contactado: 'info', seguimiento_1: 'info', seguimiento_2: 'info', seguimiento_3: 'warn',
-  respondio: 'ok', calificado: 'ok', cliente: 'ok', agotado: 'mute', perdido: 'mute', opt_out: 'bad',
+  respondio: 'info', interesado: 'info', reunion: 'ok', derivar: 'warn', calificado: 'ok', cliente: 'ok',
+  agotado: 'mute', perdido: 'bad', opt_out: 'bad',
   sin_whatsapp: 'mute', invalido: 'mute', revision: 'warn', descartado: 'mute',
 };
 export const StageBadge = ({ stage }: { stage: string }) => <Badge tone={STAGE_TONE[stage] ?? 'mute'}>{STAGE_LABEL[stage] ?? stage}</Badge>;
