@@ -17,6 +17,9 @@ export async function patchAccount(id: number, patch: Record<string, unknown>) {
 
 export const getAccount = (id: number) => one<AccountRow>('select * from accounts where id = $1', [id]);
 
+// Cuántas veces se intenta regenerar el QR por sí solo cuando WhatsApp cierra el socket sin que se escanee.
+const MAX_QR_ATTEMPTS = 6;
+
 /** Una cuenta de WhatsApp: su conexión, su estado y su dispatcher. Aislada del resto de las cuentas. */
 export class AccountSession implements SessionControl {
   client: WaClient | null = null;
@@ -28,6 +31,8 @@ export class AccountSession implements SessionControl {
   private pairingPhone: string | null = null;
   private pairingDone = false;
   private connecting = false;
+  private qrAttempts = 0;
+  private qrLogged = false;
   private log;
 
   constructor(public readonly id: number, private factory: ClientFactory) {
@@ -89,6 +94,8 @@ export class AccountSession implements SessionControl {
   private handlers: ClientHandlers = {
     onOpen: async ({ jid, phone }) => {
       this.attempt = 0;
+      this.qrAttempts = 0;
+      this.qrLogged = false;
       const a = await getAccount(this.id);
       const paused = a && (a.status === 'pausada_manual' || (a.status === 'pausada_auto' && a.paused_until && new Date(a.paused_until) > new Date()));
       await patchAccount(this.id, {
@@ -102,6 +109,10 @@ export class AccountSession implements SessionControl {
 
     onClose: async (info: CloseInfo) => {
       const wasRegistered = this.client?.isRegistered() ?? false;
+      this.log.info(
+        { codigo: info.code, motivo: info.reason, registrada: wasRegistered, loggedOut: info.loggedOut, banned: info.banned, replaced: info.replaced, restartRequired: info.restartRequired },
+        'conexión cerrada',
+      );
       this.client?.end();
       this.client = null;
       await patchAccount(this.id, { connection: 'closed', disconnected_since: new Date(), last_error: info.reason.slice(0, 300) });
@@ -115,9 +126,19 @@ export class AccountSession implements SessionControl {
         return;
       }
       if (info.restartRequired) return this.scheduleReconnect(true);
-      // Sin sesión registrada (QR sin escanear y expirado): quedar a la espera de que alguien pida un QR nuevo
+      // Sin sesión registrada: el QR se venció sin escanearse. En vez de dejar la tarjeta en blanco,
+      // reconecta solo para generar un QR nuevo (acotado), de modo que siempre haya un QR visible.
+      // Es clave al vincular un segundo número: su socket se cierra más seguido y antes quedaba sin QR.
       if (!wasRegistered) {
-        await patchAccount(this.id, { status: 'qr_requerido', status_reason: 'qr_expirado', qr: null });
+        this.qrAttempts++;
+        if (this.qrAttempts <= MAX_QR_ATTEMPTS) {
+          await patchAccount(this.id, { status: 'qr_requerido', status_reason: 'regenerando_qr' });
+          await logEvent('info', 'qr_regenerando', { intento: this.qrAttempts, codigo: info.code, motivo: info.reason }, { accountId: this.id });
+          this.qrLogged = false;
+          return this.scheduleReconnect(true);
+        }
+        await patchAccount(this.id, { status: 'qr_requerido', status_reason: 'qr_no_generado', qr: null });
+        await logEvent('warn', 'qr_no_generado', { intentos: this.qrAttempts, codigo: info.code, motivo: info.reason, pista: 'WhatsApp cerró el socket sin escanear; prueba vincular de a un número o usar proxy' }, { accountId: this.id });
         return;
       }
       await logEvent('warn', 'conexion_perdida', { codigo: info.code, motivo: info.reason }, { accountId: this.id });
@@ -126,6 +147,11 @@ export class AccountSession implements SessionControl {
 
     onQr: async (qr) => {
       await patchAccount(this.id, { qr, qr_at: new Date(), status: 'qr_requerido', status_reason: 'esperando_escaneo', connection: 'connecting' });
+      if (!this.qrLogged) {
+        this.qrLogged = true;
+        this.log.info({ intento: this.qrAttempts }, 'QR generado y guardado para vincular');
+        await logEvent('info', 'qr_generado', { intento: this.qrAttempts }, { accountId: this.id });
+      }
       if (this.pairingPhone && !this.pairingDone && this.client) {
         this.pairingDone = true;
         try {
@@ -199,6 +225,8 @@ export class AccountSession implements SessionControl {
         this.pairingPhone = payload.phone ? String(payload.phone) : null;
         this.stopped = false;
         this.attempt = 0;
+        this.qrAttempts = 0;
+        this.qrLogged = false;
         if (this.client && !this.client.isOpen()) { this.client.end(); this.client = null; }
         const a = await getAccount(this.id);
         if (a?.status === 'baneada') await patchAccount(this.id, { status: 'desconectada', status_reason: null });
@@ -208,6 +236,8 @@ export class AccountSession implements SessionControl {
       case 'pairing': {
         this.pairingPhone = String(payload.phone ?? '');
         this.pairingDone = false;
+        this.qrAttempts = 0;
+        this.qrLogged = false;
         if (this.client) { this.client.end(); this.client = null; }
         this.stopped = false;
         await this.connect();
@@ -224,6 +254,8 @@ export class AccountSession implements SessionControl {
         await patchAccount(this.id, { status: 'desconectada', status_reason: 'sesion_cerrada_manual', connection: 'closed', qr: null });
         this.stopped = false;
         this.attempt = 0;
+        this.qrAttempts = 0;
+        this.qrLogged = false;
         this.scheduleReconnect(true);
         return 'sesión cerrada; generando QR nuevo';
       case 'pause':
