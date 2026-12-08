@@ -4,7 +4,7 @@ import AutoRefresh from '@/components/AutoRefresh';
 import Flash from '@/components/Flash';
 import { AccountBadge, Badge, Card, PageHeader } from '@/components/ui';
 import { ago, fmtDateTime } from '@/lib/format';
-import { getAccounts, getCommands } from '@/lib/queries';
+import { getAccounts, getCommandsByAccount } from '@/lib/queries';
 
 function AccountFields({ a }: { a?: any }) {
   return (
@@ -27,7 +27,7 @@ function AccountFields({ a }: { a?: any }) {
 export default async function Accounts({ searchParams }: { searchParams: Promise<{ msg?: string }> }) {
   const { msg } = await searchParams;
   const accounts = await getAccounts();
-  const cmds = Object.fromEntries(await Promise.all(accounts.map(async (a) => [a.id, await getCommands(a.id)] as const)));
+  const cmds = await getCommandsByAccount(accounts.map((a) => a.id));
   const qrs = Object.fromEntries(await Promise.all(accounts.filter((a) => a.qr).map(async (a) => [a.id, await QRCode.toDataURL(a.qr!, { margin: 1, width: 440 })] as const)));
   const busy = accounts.some((a) => ['qr_requerido', 'conectando'].includes(a.status));
   const total = accounts.reduce((s, a) => s + a.daily_new_cap, 0);

@@ -23,6 +23,10 @@ export type AiChatInput = {
 
 export type AiChatResult = { reply: string; action: AiChatAction };
 
+const DEFAULT_AI_MODEL = 'claude-haiku-5-5';
+const aiModel = () => process.env.AI_MODEL || DEFAULT_AI_MODEL;
+const CHAT_TIMEOUT_MS = 15_000;
+
 const DEFAULT_SYSTEM_PROMPT = `Eres el asistente virtual de jqsystem, una agencia chilena de tecnologia para negocios.
 Atiendes por WhatsApp a duenos y encargados que respondieron a Joaquin. Tu objetivo es entender que necesitan y, si tiene sentido, acercarlos a una reunion breve de 15 minutos con Joaquin.
 
@@ -177,11 +181,14 @@ Elige exactamente una accion segun el estado real de la conversacion:
 
 Usa la salida estructurada solicitada para devolver reply y action.`;
 
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), CHAT_TIMEOUT_MS);
   try {
     if (input.provider === 'openai') {
       const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
       const res = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
+        signal: ctrl.signal,
         headers: { 'content-type': 'application/json', authorization: `Bearer ${openaiKey}` },
         body: JSON.stringify({
           model,
@@ -195,9 +202,10 @@ Usa la salida estructurada solicitada para devolver reply y action.`;
       return parseChatResult(data.choices?.[0]?.message?.content);
     }
 
-    const model = process.env.AI_MODEL || 'claude-haiku-4-5';
+    const model = aiModel();
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
+      signal: ctrl.signal,
       headers: { 'content-type': 'application/json', 'x-api-key': anthropicKey!, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({
         model,
@@ -219,6 +227,8 @@ Usa la salida estructurada solicitada para devolver reply y action.`;
   } catch (e) {
     logger.warn({ err: (e as Error).message }, 'IA: no pude generar respuesta de conversación');
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

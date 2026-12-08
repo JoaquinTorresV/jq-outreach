@@ -175,3 +175,18 @@ export async function getManualQueue(accountId: number) {
 export async function getCommands(accountId: number) {
   return q<any>('select * from commands where account_id = $1 order by id desc limit 4', [accountId]);
 }
+
+/** Últimos comandos de varias cuentas en una sola consulta (evita N+1 en la página de Números). */
+export async function getCommandsByAccount(accountIds: number[]): Promise<Record<number, any[]>> {
+  if (!accountIds.length) return {};
+  const rows = await q<any>(
+    `select * from (
+       select *, row_number() over (partition by account_id order by id desc) as rn
+       from commands where account_id = any($1)
+     ) t where rn <= 4 order by account_id, id desc`,
+    [accountIds],
+  );
+  const out: Record<number, any[]> = {};
+  for (const r of rows) (out[r.account_id] ??= []).push(r);
+  return out;
+}
