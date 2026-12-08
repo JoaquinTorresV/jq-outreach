@@ -105,6 +105,7 @@ main.wrap { padding: 20px 26px 64px; max-width: 1320px; width: 100%; }
 .act.hot { --glow: color-mix(in srgb, var(--hot) 14%, transparent); --chip: var(--hot-bg); --accent: var(--hot); }
 .act.manual { --glow: color-mix(in srgb, var(--brand) 14%, transparent); --chip: var(--brand-soft); --accent: var(--brand); }
 .act.err { --glow: color-mix(in srgb, var(--bad) 14%, transparent); --chip: var(--bad-bg); --accent: var(--bad); }
+.act.fix { --glow: color-mix(in srgb, var(--warn) 14%, transparent); --chip: var(--warn-bg); --accent: var(--warn); }
 
 /* ───────── Badges / alerts ───────── */
 .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }

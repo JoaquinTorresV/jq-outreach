@@ -61,6 +61,13 @@ export default async function Overview({ searchParams }: { searchParams: Promise
           <span className="lbl">Errores y revisión</span>
           <span className="as">no salieron o requieren decisión</span>
         </Link>
+        <Link className="act fix" href="/telefonos">
+          <span className="go">{arrow}</span>
+          <span className="ico"><svg fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M15.5 14.5l2.3 2.3a1 1 0 010 1.4l-1 1a2 2 0 01-2.3.4 16 16 0 01-7.3-7.3 2 2 0 01.4-2.3l1-1a1 1 0 011.4 0L14.5 13M14 6l6 6M20 6l-6 6" /></svg></span>
+          <span className="big">{o.phonesToFix ?? 0}</span>
+          <span className="lbl">Teléfonos por corregir</span>
+          <span className="as">WhatsApp no los acepta — corrígelos</span>
+        </Link>
       </div>
 
       {/* ───── Métricas ───── */}

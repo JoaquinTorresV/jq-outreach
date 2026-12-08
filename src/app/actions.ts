@@ -212,13 +212,14 @@ export async function correctContactPhone(fd: FormData) {
   await requireAuth();
   const id = int(fd, 'contact_id', 0, 1e12, 0);
   const raw = str(fd, 'phone');
+  const ret = str(fd, 'return') || `/contacts/${id}`;
   const countries = [...new Set([defaultCountry(), ...extraCountries()])];
   const normalized = normalizePhone(raw, countries);
   if (!normalized.ok) {
     const message = normalized.reason === 'fijo'
       ? 'Ese número parece fijo; ingresa un móvil compatible con WhatsApp.'
       : 'Ingresa un número móvil válido con código de país.';
-    return back(`/contacts/${id}`, message);
+    return back(ret, message);
   }
 
   const contact = await one<{ stage: string; stage_reason: string | null; step: number }>(
@@ -227,10 +228,10 @@ export async function correctContactPhone(fd: FormData) {
   const phoneReview = contact?.stage === 'sin_whatsapp' || contact?.stage === 'invalido'
     || (contact?.stage === 'revision' && ['telefono_fijo', 'telefono_invalido'].includes(contact.stage_reason ?? ''));
   if (!contact || contact.step !== 0 || !phoneReview) {
-    return back(`/contacts/${id}`, 'Este contacto ya no está esperando una corrección de teléfono.');
+    return back(ret, 'Este contacto ya no está esperando una corrección de teléfono.');
   }
   const duplicate = await one<{ id: number }>('select id from contacts where phone = $1 and id <> $2', [normalized.e164, id]);
-  if (duplicate) return back(`/contacts/${id}`, 'Ese número ya pertenece a otro contacto.');
+  if (duplicate) return back(ret, 'Ese número ya pertenece a otro contacto.');
 
   const updated = await exec(
     `update contacts set phone = $2, jid = null, lid = null, stage = 'nuevo', stage_reason = null,
@@ -239,10 +240,11 @@ export async function correctContactPhone(fd: FormData) {
      where id = $1 and step = 0`,
     [id, normalized.e164],
   );
-  if (!updated) return back(`/contacts/${id}`, 'No se pudo actualizar el número; vuelve a cargar el contacto.');
+  if (!updated) return back(ret, 'No se pudo actualizar el número; vuelve a cargar el contacto.');
   revalidatePath('/contacts');
   revalidatePath('/errors');
-  back(`/contacts/${id}`, 'Número actualizado; se volverá a verificar antes de entrar al embudo.');
+  revalidatePath('/telefonos');
+  back(ret, 'Número actualizado; se volverá a verificar antes de entrar al embudo.');
 }
 
 export async function deleteContact(fd: FormData) {

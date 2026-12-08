@@ -23,6 +23,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
     items: [
       { href: '/import', label: 'Importar', icon: I('M12 16V4m0 0L8 8m4-4l4 4M4 20h16') },
       { href: '/templates', label: 'Plantillas', icon: I('M4 5h16v10H9l-4 4V5z') },
+      { href: '/telefonos', label: 'Teléfonos', icon: I('M15.5 14.5l2.3 2.3a1 1 0 010 1.4l-1 1a2 2 0 01-2.3.4 16 16 0 01-7.3-7.3 2 2 0 01.4-2.3l1-1a1 1 0 011.4 0L14.5 13M14 6l6 6M20 6l-6 6') },
     ],
   },
   {

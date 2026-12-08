@@ -28,7 +28,7 @@ const STAGE_ACTIONS: Record<string, Act[]> = {
   perdido: [{ op: 'reactivate', label: 'Reactivar', cls: 'hot' }],
   agotado: [{ op: 'reactivate', label: 'Reactivar', cls: 'hot' }],
 };
-const SHOW_CARDS = new Set(['contactado', 'seguimiento_1', 'seguimiento_2', 'seguimiento_3', 'respondio', 'interesado', 'reunion', 'derivar', 'cliente', 'perdido', 'agotado']);
+const SHOW_CARDS = new Set(['valido', 'contactado', 'seguimiento_1', 'seguimiento_2', 'seguimiento_3', 'respondio', 'interesado', 'reunion', 'derivar', 'cliente', 'perdido', 'agotado']);
 
 export default async function Pipeline() {
   const [{ counts, cards }, accounts] = await Promise.all([getPipeline(12), getAccounts()]);

@@ -56,7 +56,8 @@ export async function getOverview() {
     `select worker_id, extract(epoch from now() - last_seen)::int as age, info from worker_status order by last_seen desc limit 5`,
   );
   const events = await q<any>(`select * from events where level in ('warn','error','critical') order by ts desc limit 12`);
-  return { settings: s, accounts: perAccount, funnel, day, rate, rateByAccount, queue, workers, events };
+  const phonesToFix = await countPhonesToFix();
+  return { settings: s, accounts: perAccount, funnel, day, rate, rateByAccount, queue, workers, events, phonesToFix };
 }
 
 export type ContactFilters = { q?: string; stage?: string; account?: string; batch?: string; campaign?: string; page?: number };
@@ -121,6 +122,20 @@ export async function getPipeline(perColumn = 12) {
     [perColumn],
   );
   return { counts, cards };
+}
+
+// Teléfonos que WhatsApp no acepta (fijos/invalidos/sin WhatsApp), aún sin contactar: para corregir y re-verificar.
+const PHONE_FIX_WHERE = `step = 0 and (stage in ('sin_whatsapp','invalido') or (stage = 'revision' and stage_reason in ('telefono_fijo','telefono_invalido')))`;
+
+export async function getPhonesToFix() {
+  return q<any>(
+    `select id, first_name, name, business_name, phone, stage, stage_reason, address, city, maps_url, instagram, website, updated_at
+     from contacts where ${PHONE_FIX_WHERE} order by updated_at desc limit 300`,
+  );
+}
+
+export async function countPhonesToFix(): Promise<number> {
+  return (await one<{ n: number }>(`select count(*)::int as n from contacts where ${PHONE_FIX_WHERE}`))?.n ?? 0;
 }
 
 export async function getErrors() {
