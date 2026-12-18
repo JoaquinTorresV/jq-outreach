@@ -42,3 +42,14 @@ export async function createSession(password: string): Promise<boolean> {
 export async function destroySession() {
   (await cookies()).delete(COOKIE);
 }
+
+/** Token para ingesta programática de leads (p. ej. el agente de descubrimiento). */
+export const ingestConfigured = () => !!process.env.LEADS_INGEST_TOKEN;
+
+/** Valida el header Authorization: Bearer <token> contra LEADS_INGEST_TOKEN (fail closed). */
+export function checkIngestToken(authHeader: string | null): boolean {
+  if (!ingestConfigured()) return false; // sin token configurado, nadie entra
+  const m = /^Bearer\s+(.+)$/i.exec(authHeader ?? '');
+  if (!m) return false;
+  return safeEqual(m[1].trim(), process.env.LEADS_INGEST_TOKEN!);
+}
