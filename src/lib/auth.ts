@@ -53,3 +53,14 @@ export function checkIngestToken(authHeader: string | null): boolean {
   if (!m) return false;
   return safeEqual(m[1].trim(), process.env.LEADS_INGEST_TOKEN!);
 }
+
+/** Token para operaciones de mantenimiento destructivas (p. ej. purgar contactos). Separado del de ingesta. */
+export const maintenanceConfigured = () => !!process.env.MAINTENANCE_TOKEN;
+
+/** Valida Authorization: Bearer <token> contra MAINTENANCE_TOKEN (fail closed). */
+export function checkMaintenanceToken(authHeader: string | null): boolean {
+  if (!maintenanceConfigured()) return false;
+  const m = /^Bearer\s+(.+)$/i.exec(authHeader ?? '');
+  if (!m) return false;
+  return safeEqual(m[1].trim(), process.env.MAINTENANCE_TOKEN!);
+}

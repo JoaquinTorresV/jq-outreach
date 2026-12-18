@@ -157,6 +157,10 @@ export async function POST(req: Request) {
     const saved = await saveDrafts(filename, built, campaign);
     return NextResponse.json({
       ...saved,
+      // Señales claras para el agente de descubrimiento:
+      added: saved.inserted, // negocios nuevos agregados al embudo
+      already: saved.updated, // teléfono ya existía → "contacto ya agregado"
+      invalid: rejected.length, // número inválido/fijo/vacío → "no se pudo por el número"
       campaign,
       total: leads.length,
       duplicatesInRequest: duplicatesInFile,
