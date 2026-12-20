@@ -6,7 +6,7 @@ import { effectiveNewCap, localDateStr, nextActionAfter, startOfLocalDay } from 
 import { getSettings, type Settings } from '../src/lib/settings';
 import { stageAfterStep } from '../src/lib/stages';
 import { contactVars, pickVariant, renderTemplate, validateRendered } from '../src/lib/template';
-import { inSendWindow, rand, randInt } from '../src/lib/time';
+import { inSendWindow, isHoliday, rand, randInt } from '../src/lib/time';
 import type { AccountRow, ContactRow } from '../src/lib/types';
 import { aiPersonalize } from './ai';
 import { SendError, type WaClient } from './client';
@@ -151,7 +151,7 @@ export class Dispatcher {
     const s = await getSettings();
     if (s.kill_switch) return;
     const now = new Date();
-    if (!s.dry_run && !inSendWindow(now, s.timezone, s.send_window)) return;
+    if (!s.dry_run && (!inSendWindow(now, s.timezone, s.send_window) || isHoliday(now, s.timezone, s.holidays))) return;
 
     const usage = await getUsage(acct.id, s.timezone, s.dry_run);
     if (usage.today >= acct.daily_total_cap || usage.lastHour >= acct.hourly_cap) return;

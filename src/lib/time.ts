@@ -50,6 +50,14 @@ export function inSendWindow(date: Date, tz: string, w: SendWindow): boolean {
   return p.hour >= w.start_hour && p.hour < w.end_hour;
 }
 
+/** ¿La fecha local cae en un feriado? `holidays` son strings "MM-DD" (se repiten cada año). */
+export function isHoliday(date: Date, tz: string, holidays: string[] | undefined): boolean {
+  if (!holidays?.length) return false;
+  const p = localParts(date, tz);
+  const md = `${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
+  return holidays.includes(md);
+}
+
 /** Próximo inicio de ventana de envío (o la misma fecha si ya está dentro). */
 export function nextWindowStart(from: Date, tz: string, w: SendWindow): Date {
   if (inSendWindow(from, tz, w)) return from;

@@ -8,6 +8,7 @@ export type Settings = {
   dry_run: boolean;
   timezone: string;
   send_window: SendWindow;
+  holidays: string[];          // feriados "MM-DD" (se repiten cada año): no se envía nada esos días
   delay_min_s: number;
   delay_max_s: number;
   break_every_min: number;
@@ -41,6 +42,7 @@ export const DEFAULTS: Settings = {
   dry_run: false,
   timezone: 'America/Santiago',
   send_window: { start_hour: 9, end_hour: 20, days: [1, 2, 3, 4, 5, 6] },
+  holidays: ['09-18', '09-19', '12-24', '12-25', '12-31', '01-01'], // fiestas patrias, navidad y año nuevo (Chile)
   delay_min_s: 40,
   delay_max_s: 150,
   break_every_min: 8,
