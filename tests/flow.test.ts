@@ -160,6 +160,29 @@ describe('flujo completo', () => {
     assert.equal((await contact(cid)).stage, 'respondio');
   });
 
+  test('audio: se deriva a Joaquín, cancela seguimientos y la IA no responde', async () => {
+    const acct = await mkAccount();
+    await setSetting('ai_chat_enabled', true);
+    const cid = await mkContact({ phone: '+56981000010', stage: 'seguimiento_1', step: 2, account_id: acct, next: past() });
+    const fake = new FakeClient(acct, { onOpen() {}, onClose() {}, onQr() {}, onMessage() {}, onMessageStatus() {}, onLidMapping() {}, onRestriction() {} }, { speed: 0, replyRate: 0, autoOpen: false });
+    fake.open = true;
+
+    const ev = { ...inbound(acct, '+56981000010', '[audio]'), kind: 'audioMessage' };
+    assert.equal(await handleMessage(ev, fake), 'reply');
+    const c = await contact(cid);
+    assert.equal(c.stage, 'derivar');
+    assert.equal(c.stage_reason, 'audio');
+    assert.equal(c.ai_enabled, false);
+    assert.equal(c.next_action_at, null);
+    assert.ok(c.last_inbound_at);
+    assert.equal(fake.sent.length, 0, 'la IA no debe contestar un audio');
+
+    // un cliente ya ganado no se degrada por mandar un audio
+    const won = await mkContact({ phone: '+56981000011', stage: 'cliente', step: 2, account_id: acct });
+    await handleMessage({ ...inbound(acct, '+56981000011', '[audio]'), kind: 'audioMessage' }, fake);
+    assert.equal((await contact(won)).stage, 'cliente');
+  });
+
   test('primer mensaje MANUAL desde el teléfono arranca el reloj; ecos y chats viejos no', async () => {
     const acct = await mkAccount({ mode: 'manual' });
     const cid = await mkContact({ phone: '+56981000004', account_id: null });

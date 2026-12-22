@@ -76,6 +76,8 @@ export async function handleMessage(ev: InboundEvent, client?: WaClient): Promis
   if (ev.fromMe) return handleOutgoing(ev, contact);
 
   const s = await getSettings();
+  // Nota de voz / audio: el sistema no lo escucha, así que la IA no responde y se deriva a Joaquín.
+  const isAudio = ev.kind === 'audioMessage';
   const hardOptOut = isOptOut(ev.text);
   const softNo = isSoftNegative(ev.text);
   const looksTemplate = isWhatsAppTemplateReply(ev.text);
@@ -84,11 +86,11 @@ export async function handleMessage(ev: InboundEvent, client?: WaClient): Promis
   const burstActive = contact.auto_template_count >= 1 && contact.auto_template_count < 3
     && contact.last_template_at != null
     && ev.timestamp - new Date(contact.last_template_at).getTime() < 120_000;
-  const templateReply = looksTemplate || burstActive;
+  const templateReply = !isAudio && (looksTemplate || burstActive);
 
   const incomingDigits = ev.phone ?? contact.phone.replace(/\D/g, '');
   const globallyBlocked = s.ai_blocked_numbers.some((number) => incomingDigits === number || incomingDigits.endsWith(number));
-  const aiWillHandle = !templateReply && s.ai_chat_enabled && !globallyBlocked && contact.ai_enabled !== false && (client?.isOpen() ?? false);
+  const aiWillHandle = !isAudio && !templateReply && s.ai_chat_enabled && !globallyBlocked && contact.ai_enabled !== false && (client?.isOpen() ?? false);
 
   const result = await tx(async (c) => {
     const ins = await c.query(
@@ -105,6 +107,10 @@ export async function handleMessage(ev: InboundEvent, client?: WaClient): Promis
     if (templateReply) {
       // Respuesta automática de WhatsApp Business: no cuenta como interés real ni la atiende la IA.
       reason = 'respuesta_plantilla_whatsapp';
+    } else if (isAudio) {
+      // No degradamos a quien ya es cliente, agendó o pidió la baja.
+      if (!['cliente', 'reunion', 'opt_out'].includes(stage)) newStage = 'derivar';
+      reason = 'audio';
     } else if (hardOptOut && !['cliente', 'reunion', 'derivar'].includes(stage)) {
       newStage = 'opt_out';
       reason = 'opt_out_detectado';
@@ -128,6 +134,13 @@ export async function handleMessage(ev: InboundEvent, client?: WaClient): Promis
            next_action_at = null, account_id = coalesce(account_id, $4), updated_at = now() where id = $1`,
         [contact.id, newStage, reason, ev.accountId],
       );
+      if (isAudio) {
+        // Igual que una derivación de la IA: chatbot apagado para este contacto, lo atiende Joaquín.
+        await c.query(
+          `update contacts set ai_enabled = false, ai_handoff_at = now(), ai_last_action = 'audio' where id = $1`,
+          [contact.id],
+        );
+      }
       // Respuesta real recibida: se cancela cualquier seguimiento pendiente
       await c.query(
         `update messages set status = 'cancelled', updated_at = now()
@@ -150,6 +163,11 @@ export async function handleMessage(ev: InboundEvent, client?: WaClient): Promis
     return 'reply';
   }
   await logEvent('info', 'respuesta_recibida', { texto: ev.text.slice(0, 200) }, { accountId: ev.accountId, contactId: contact.id, messageId: result.messageId });
+  if (isAudio) {
+    await logEvent('info', 'audio_derivado', {}, { accountId: ev.accountId, contactId: contact.id, messageId: result.messageId });
+    await notify(`🎤 ${who} te mandó un audio — escúchalo en el teléfono (cuenta #${ev.accountId})\n${contact.phone}`);
+    return 'reply';
+  }
   if (aiWillHandle) {
     await generateAndSendAiReply(ev, contact, client!);
   }
